@@ -131,6 +131,11 @@ static int handle_crc_read(struct zbus_proxy_agent_uart_config *uart_config, uin
 static int process_rx_chunk(struct zbus_proxy_agent_uart_config *uart_config, const uint8_t *data,
 			    size_t len)
 {
+	if (data == NULL || len == 0 || len > CONFIG_ZBUS_PROXY_AGENT_RX_CHUNK_SIZE) {
+		LOG_ERR("Invalid RX chunk: data=%p, len=%zu", data, len);
+		return -EINVAL;
+	}
+
 	LOG_HEXDUMP_DBG(data, len, "Received UART data chunk");
 
 	for (size_t i = 0; i < len; i++) {
