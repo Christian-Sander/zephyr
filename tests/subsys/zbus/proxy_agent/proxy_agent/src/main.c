@@ -22,12 +22,12 @@ ZBUS_PROXY_AGENT_DEFINE(proxy_agent,                /* Proxy agent name */
 
 ZBUS_CHAN_DEFINE(test_channel_1, uint32_t, NULL, NULL, ZBUS_OBSERVERS_EMPTY, ZBUS_MSG_INIT(0));
 ZBUS_CHAN_DEFINE(test_channel_2, uint32_t, NULL, NULL, ZBUS_OBSERVERS_EMPTY, ZBUS_MSG_INIT(0));
-ZBUS_PROXY_ADD_CHAN(proxy_agent, test_channel_1);
-ZBUS_PROXY_ADD_CHAN(proxy_agent, test_channel_2);
+ZBUS_PROXY_ADD_CHAN(proxy_agent, test_channel_1, true);
+ZBUS_PROXY_ADD_CHAN(proxy_agent, test_channel_2, true);
 ZBUS_SHADOW_CHAN_DEFINE(test_shadow_channel_1, uint32_t, proxy_agent, NULL, ZBUS_OBSERVERS_EMPTY,
-			ZBUS_MSG_INIT(0));
+			ZBUS_MSG_INIT(0), true);
 ZBUS_SHADOW_CHAN_DEFINE(test_shadow_channel_2, uint32_t, proxy_agent, NULL, ZBUS_OBSERVERS_EMPTY,
-			ZBUS_MSG_INIT(0));
+			ZBUS_MSG_INIT(0), true);
 
 /* Global variables for tracking received messages in tests */
 static bool message_received;

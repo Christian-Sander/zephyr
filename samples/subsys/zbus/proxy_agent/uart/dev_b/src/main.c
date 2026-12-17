@@ -33,11 +33,11 @@ ZBUS_PROXY_AGENT_DEFINE(
 ZBUS_SHADOW_CHAN_DEFINE(
 	request_channel,     /* Chan name */
 	struct request_data, /* Message type */
-
 	proxy_agent,          /* Proxy agent name */
 	NULL,                 /* User data */
 	ZBUS_OBSERVERS_EMPTY, /* Observers */
-	ZBUS_MSG_INIT(0)      /* Initial value */
+	ZBUS_MSG_INIT(0),     /* Initial value */
+	true                  /* Retransmit */
 );
 
 ZBUS_CHAN_DEFINE(
@@ -50,7 +50,7 @@ ZBUS_CHAN_DEFINE(
 	ZBUS_MSG_INIT(0)      /* Initial value */
 );
 
-ZBUS_PROXY_ADD_CHAN(proxy_agent, response_channel);
+ZBUS_PROXY_ADD_CHAN(proxy_agent, response_channel, true);
 
 int get_random_value(int min, int max)
 {

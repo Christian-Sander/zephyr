@@ -39,16 +39,16 @@ ZBUS_CHAN_DEFINE(
 );
 
 /* Add request channel to proxy agent forwarding */
-ZBUS_PROXY_ADD_CHAN(proxy_agent, request_channel);
+ZBUS_PROXY_ADD_CHAN(proxy_agent, request_channel, true);
 
 ZBUS_SHADOW_CHAN_DEFINE(
 	response_channel,     /* Chan name */
 	struct response_data, /* Message type */
-
 	proxy_agent,          /* Proxy agent name */
 	NULL,                 /* User data */
 	ZBUS_OBSERVERS_EMPTY, /* Observers */
-	ZBUS_MSG_INIT(0)      /* Initial value */
+	ZBUS_MSG_INIT(0),     /* Initial value */
+	true                  /* Retransmit */
 );
 
 void ipc_forwarder_listener_cb(const struct zbus_channel *chan)

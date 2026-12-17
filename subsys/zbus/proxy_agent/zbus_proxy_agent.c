@@ -12,8 +12,36 @@ LOG_MODULE_REGISTER(zbus_proxy_agent, CONFIG_ZBUS_PROXY_AGENT_LOG_LEVEL);
 
 /* Forward declaration */
 static int zbus_proxy_agent_send(struct zbus_proxy_agent_config *config,
-				 struct zbus_proxy_agent_msg *msg, uint8_t transmit_attempts);
+				 struct zbus_proxy_agent_msg *msg, uint8_t transmit_attempts,
+				 bool track);
 static void zbus_proxy_agent_ack_timeout_handler(struct k_work *work);
+
+/* Pointer-based lookup: used on sender path and receiver success/error paths. */
+static bool chan_needs_retransmit(const struct zbus_proxy_agent_config *config,
+				  const struct zbus_channel *chan)
+{
+	STRUCT_SECTION_FOREACH(zbus_proxy_chan_config, entry) {
+		if (entry->proxy_config == config && entry->chan == chan) {
+			return entry->retransmit;
+		}
+	}
+	return true;
+}
+
+/*
+ * Name-based lookup: used in handle_recv_msg (ISR-safe path) where the channel
+ * pointer is not yet available.
+ */
+static bool chan_needs_retransmit_by_name(const struct zbus_proxy_agent_config *config,
+					  const char *name)
+{
+	STRUCT_SECTION_FOREACH(zbus_proxy_chan_config, entry) {
+		if (entry->proxy_config == config && strcmp(entry->chan->name, name) == 0) {
+			return entry->retransmit;
+		}
+	}
+	return true;
+}
 
 static bool is_duplicate_message(struct zbus_proxy_agent_config *config, uint32_t msg_id)
 {
@@ -229,22 +257,26 @@ static int handle_recv_msg(struct zbus_proxy_agent_config *config, struct zbus_p
 	LOG_DBG("Received data message ID %d for channel '%s'", msg->id, msg->channel_name);
 	if (is_duplicate_message(config, msg->id)) {
 		LOG_DBG("Duplicate message ID %d detected, sending ACK again", msg->id);
-		/* Send ACK again for duplicate to avoid further retransmission */
-		ret = schedule_ack(config, msg->id, ZBUS_PROXY_AGENT_MSG_TYPE_ACK);
-		if (ret < 0) {
-			LOG_ERR("Failed to schedule ACK for duplicate message %d: %d", msg->id,
-				ret);
+		if (chan_needs_retransmit_by_name(config, msg->channel_name)) {
+			/* Send ACK again for duplicate to avoid further retransmission */
+			ret = schedule_ack(config, msg->id, ZBUS_PROXY_AGENT_MSG_TYPE_ACK);
+			if (ret < 0) {
+				LOG_ERR("Failed to schedule ACK for duplicate message %d: %d",
+					msg->id, ret);
+			}
 		}
 		return 0;
 	}
-	add_to_duplicate_detection(config, msg->id);
 
 	ret = k_msgq_put(&config->receive.receive_msgq, msg, K_NO_WAIT);
 	if (ret < 0) {
-		LOG_ERR("Failed to enqueue received message in proxy agent %s: %d",
-			config->backend.name, ret);
+		LOG_WRN("Receive queue full, dropping message ID %d on channel '%s', will be retransmitted",
+			msg->id, msg->channel_name);
+		return 0;
 	}
-	return ret;
+
+	add_to_duplicate_detection(config, msg->id);
+	return 0;
 }
 
 static int recv_callback(const uint8_t *data, size_t length, void *user_data)
@@ -549,7 +581,8 @@ static int zbus_proxy_agent_init(struct zbus_proxy_agent_config *config)
 }
 
 static int zbus_proxy_agent_send(struct zbus_proxy_agent_config *config,
-				 struct zbus_proxy_agent_msg *msg, uint8_t transmit_attempts)
+				 struct zbus_proxy_agent_msg *msg, uint8_t transmit_attempts,
+				 bool track)
 {
 	int ret, cleanup_ret;
 	size_t serialized_size;
@@ -573,7 +606,7 @@ static int zbus_proxy_agent_send(struct zbus_proxy_agent_config *config,
 	}
 
 	/* Add message to tracking pool before sending to avoid race condition with ACKs */
-	if (config->tracking.tracking_msg_pool) {
+	if (track && config->tracking.tracking_msg_pool) {
 		ret = zbus_proxy_agent_start_tracking(config, msg, transmit_attempts);
 		if (ret < 0) {
 			LOG_ERR("Failed to track sent message ID %d for proxy agent %s: %d",
@@ -588,7 +621,7 @@ static int zbus_proxy_agent_send(struct zbus_proxy_agent_config *config,
 		LOG_ERR("Failed to send message via proxy agent %s: %d", config->backend.name, ret);
 
 		/* Remove from tracking pool since send failed */
-		if (config->tracking.tracking_msg_pool) {
+		if (track && config->tracking.tracking_msg_pool) {
 			cleanup_ret = zbus_proxy_agent_stop_tracking(config, msg->id);
 			if (cleanup_ret < 0) {
 				LOG_ERR("Failed to cleanup tracked message ID %d after send "
@@ -646,7 +679,7 @@ void process_subscriber_message(struct zbus_proxy_agent_config *config,
 		return;
 	}
 	net_buf_unref(buf);
-	ret = zbus_proxy_agent_send(config, &msg, 0);
+	ret = zbus_proxy_agent_send(config, &msg, 0, chan_needs_retransmit(config, chan));
 	if (ret < 0) {
 		LOG_ERR("Failed to send message via proxy agent %s: %d", config->backend.name, ret);
 	}
@@ -681,7 +714,9 @@ int process_received_message(struct zbus_proxy_agent_config *config)
 		LOG_ERR("Channel '%s' is not a shadow channel for this proxy agent, cannot publish "
 			"message",
 			msg.channel_name);
-		schedule_ack(config, msg.id, ZBUS_PROXY_AGENT_MSG_TYPE_NACK);
+		if (chan_needs_retransmit(config, chan)) {
+			schedule_ack(config, msg.id, ZBUS_PROXY_AGENT_MSG_TYPE_NACK);
+		}
 		return -EPERM;
 	}
 
@@ -694,7 +729,9 @@ int process_received_message(struct zbus_proxy_agent_config *config)
 	}
 
 	LOG_DBG("Successfully published received message on channel %s", msg.channel_name);
-	schedule_ack(config, msg.id, ZBUS_PROXY_AGENT_MSG_TYPE_ACK);
+	if (chan_needs_retransmit(config, chan)) {
+		schedule_ack(config, msg.id, ZBUS_PROXY_AGENT_MSG_TYPE_ACK);
+	}
 	return 0;
 }
 
